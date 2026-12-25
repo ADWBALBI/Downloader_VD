@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Captura de Pilha — Offline</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#101613;color:#e8f0ea;margin:0;padding:16px}
+h1{font-size:20px} label{display:block;margin:12px 0 4px;font-size:14px;color:#a9bcae}
+input,select{width:100%;padding:12px;border-radius:10px;border:1px solid #33453a;background:#1a231d;color:#fff;font-size:16px;box-sizing:border-box}
+video{width:100%;border-radius:14px;background:#000;margin-top:14px;aspect-ratio:4/3;object-fit:cover}
+button{width:100%;padding:16px;margin-top:12px;border:0;border-radius:12px;font-size:17px;font-weight:700;background:#2e7d5b;color:#fff}
+button.sec{background:#26332b} button:disabled{opacity:.45}
+#contador{font-size:28px;font-weight:800;text-align:center;margin:10px 0}
+#dica{color:#f2c14e;font-size:14px;text-align:center;min-height:20px}
+#miniaturas{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+#miniaturas img{width:64px;height:48px;object-fit:cover;border-radius:6px}
+.aviso{background:#2a2113;border:1px solid #6b5518;padding:10px;border-radius:10px;font-size:13px;line-height:1.5}
+</style></head><body>
+<h1>📷 Captura de pilha — offline</h1>
+<div class="aviso">Coloque a referência de escala (trena/régua de 1 m) no chão, encostada na pilha.
+Ande em volta devagar, a 1,5–3 m, fotografando a cada poucos passos. Meta: 30–60 fotos, volta completa.</div>
+
+<label>Nome da pilha</label>
+<input id="nome" value="Pilha cavaco 1">
+<label>Material</label>
+<select id="material">
+<option value="Cavaco" data-d="0.30" selected>Cavaco (0,30 t/m³)</option>
+<option value="Cavaco seco" data-d="0.25">Cavaco seco (0,25)</option>
+<option value="Cavaco úmido" data-d="0.35">Cavaco úmido (0,35)</option>
+<option value="Brita" data-d="1.5">Brita (1,5)</option>
+<option value="Areia" data-d="1.6">Areia (1,6)</option>
+<option value="Pedra de rio" data-d="1.6">Pedra de rio (1,6)</option>
+<option value="Cascalho" data-d="1.7">Cascalho (1,7)</option>
+<option value="Terra" data-d="1.3">Terra (1,3)</option>
+<option value="Silagem" data-d="0.65">Silagem (0,65)</option>
+</select>
+
+<video id="cam" autoplay playsinline muted></video>
+<div id="contador">0 fotos</div>
+<div id="dica">Toque em abrir câmera para começar</div>
+<button id="abrir">Abrir câmera</button>
+<button id="foto" disabled>📸 Fotografar</button>
+<button id="desfazer" class="sec" disabled>Desfazer última</button>
+<label>Ou adicionar fotos já tiradas / pela câmera do aparelho</label>
+<input id="arquivos" type="file" accept="image/*" capture="environment" multiple>
+<div id="miniaturas"></div>
+<button id="pacote" disabled>Gerar pacote .zip p/ PC</button>
+
+<script>
+const fotos=[]; // {nome, blob}
+const $=id=>document.getElementById(id);
+function atualiza(){
+  $("contador").textContent=fotos.length+" fotos";
+  $("pacote").disabled=fotos.length<8;
+  $("desfazer").disabled=!fotos.length;
+  $("dica").textContent = fotos.length<8 ? "Mínimo 8, ideal 30–60 dando a volta completa"
+    : fotos.length<30 ? "Continue andando em volta…" : "Boa quantidade. Feche a volta e gere o pacote.";
+  $("miniaturas").innerHTML="";
+  fotos.slice(-12).forEach(f=>{const i=document.createElement("img");i.src=URL.createObjectURL(f.blob);$("miniaturas").appendChild(i);});
+}
+$("abrir").onclick=async()=>{
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment",width:{ideal:1920},height:{ideal:1440}},audio:false});
+    $("cam").srcObject=stream; $("foto").disabled=false; $("abrir").textContent="Câmera aberta ✓";
+  }catch(e){
+    $("dica").textContent="Câmera ao vivo bloqueada neste contexto. Use o campo de fotos abaixo, ele abre a câmera do aparelho.";
+  }
+};
+$("foto").onclick=()=>{
+  const v=$("cam"),c=document.createElement("canvas");
+  c.width=v.videoWidth; c.height=v.videoHeight;
+  c.getContext("2d").drawImage(v,0,0);
+  c.toBlob(b=>{fotos.push({nome:"foto_"+String(fotos.length+1).padStart(3,"0")+".jpg",blob:b});atualiza();},"image/jpeg",0.92);
+};
+$("arquivos").onchange=e=>{
+  [...e.target.files].forEach(f=>fotos.push({nome:"foto_"+String(fotos.length+1).padStart(3,"0")+".jpg",blob:f}));
+  atualiza();
+};
+$("desfazer").onclick=()=>{fotos.pop();atualiza();};
+
+// ZIP sem compressao (store), com CRC32
+const tabelaCRC=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0;}return t;})();
+function crc32(buf){let c=0xFFFFFFFF;for(let i=0;i<buf.length;i++)c=tabelaCRC[(c^buf[i])&0xFF]^(c>>>8);return (c^0xFFFFFFFF)>>>0;}
+async function gerarZip(arquivos){
+  const enc=new TextEncoder(), partes=[], central=[]; let offset=0;
+  for(const a of arquivos){
+    const dados=new Uint8Array(await a.blob.arrayBuffer()), nome=enc.encode(a.nome), crc=crc32(dados);
+    const h=new DataView(new ArrayBuffer(30));
+    h.setUint32(0,0x04034b50,true); h.setUint16(4,20,true); h.setUint16(8,0,true);
+    h.setUint32(14,crc,true); h.setUint32(18,dados.length,true); h.setUint32(22,dados.length,true);
+    h.setUint16(26,nome.length,true);
+    partes.push(h.buffer,nome,dados);
+    const c=new DataView(new ArrayBuffer(46));
+    c.setUint32(0,0x02014b50,true); c.setUint16(4,20,true); c.setUint16(6,20,true);
+    c.setUint32(16,crc,true); c.setUint32(20,dados.length,true); c.setUint32(24,dados.length,true);
+    c.setUint16(28,nome.length,true); c.setUint32(42,offset,true);
+    central.push(c.buffer,nome);
+    offset+=30+nome.length+dados.length;
+  }
+  const tamCentral=central.reduce((s,p)=>s+(p.byteLength||p.length),0);
+  const fim=new DataView(new ArrayBuffer(22));
+  fim.setUint32(0,0x06054b50,true); fim.setUint16(8,arquivos.length,true); fim.setUint16(10,arquivos.length,true);
+  fim.setUint32(12,tamCentral,true); fim.setUint32(16,offset,true);
+  return new Blob([...partes,...central,fim.buffer],{type:"application/zip"});
+}
+$("pacote").onclick=async()=>{
+  const sel=$("material").selectedOptions[0];
+  const manifest={name:$("nome").value,material:sel.value,density:parseFloat(sel.dataset.d),
+    photos:fotos.length,createdAt:new Date().toISOString(),source:"captura-offline"};
+  const arquivos=[...fotos,{nome:"manifest.json",blob:new Blob([JSON.stringify(manifest,null,2)],{type:"application/json"})}];
+  const zip=await gerarZip(arquivos);
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(zip);
+  a.download=$("nome").value.trim().toLowerCase().replace(/[^a-z0-9]+/g,"_")+".zip";
+  a.click();
+};
+atualiza();
+if("serviceWorker" in navigator && location.protocol==="https:"){
+  navigator.serviceWorker.register("sw.js").catch(()=>{});
+}
+</script></body></html>
